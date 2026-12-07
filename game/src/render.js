@@ -1,0 +1,318 @@
+// Derby Senja — rendering: players, ball, scoreboard, banners and screens.
+// One clear job: everything drawn on the canvas each frame.
+
+import {
+  CANVAS_W, CANVAS_H, HUD_H, PITCH, PITCH_CX, PITCH_CY,
+  GOAL_TOP, GOAL_BOTTOM, PLAYER_RADIUS, BALL_RADIUS,
+  formatClock, HOME, AWAY,
+} from './config.js';
+
+export function drawScoreboard(ctx, match) {
+  // Sunset scoreboard bar across the top.
+  const bar = ctx.createLinearGradient(0, 0, 0, HUD_H);
+  bar.addColorStop(0, '#241536');
+  bar.addColorStop(1, '#3d1f4d');
+  ctx.fillStyle = bar;
+  ctx.fillRect(0, 0, CANVAS_W, HUD_H);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.fillRect(0, HUD_H - 2, CANVAS_W, 2);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  // Home side.
+  ctx.fillStyle = HOME.shirt;
+  ctx.fillRect(20, 10, 34, 26);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 13px system-ui, sans-serif';
+  ctx.fillText(HOME.short, 37, 24);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 17px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(HOME.name, 62, 24);
+
+  // Score in the middle.
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 30px system-ui, sans-serif';
+  ctx.fillText(match.homeGoals + '  -  ' + match.awayGoals, CANVAS_W / 2, 24);
+
+  // Away side.
+  ctx.fillStyle = AWAY.shirt;
+  ctx.fillRect(CANVAS_W - 54, 10, 34, 26);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 13px system-ui, sans-serif';
+  ctx.fillText(AWAY.short, CANVAS_W - 37, 24);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 17px system-ui, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText(AWAY.name, CANVAS_W - 62, 24);
+
+  // Clock and half, under the score.
+  ctx.fillStyle = '#ffd166';
+  ctx.font = 'bold 14px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(formatClock(match.clock) + '  ·  ' + match.halfLabel, CANVAS_W / 2, 44);
+
+  // Stamina bar for the controlled player, bottom-left of the bar.
+  const stamina = match.controlledStamina;
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+  ctx.font = '11px system-ui, sans-serif';
+  ctx.fillText('SPRINT', 24, 44);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
+  ctx.fillRect(70, 39, 110, 9);
+  ctx.fillStyle = stamina > 30 ? '#7ee081' : '#ffb703';
+  ctx.fillRect(70, 39, 110 * (stamina / 100), 9);
+
+  // Mute state, bottom-right.
+  ctx.textAlign = 'right';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+  ctx.fillText(match.muted ? 'M: SUARA MATI' : 'M: SUARA', CANVAS_W - 24, 44);
+}
+
+function drawPlayerShadow(ctx, x, y) {
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+  ctx.beginPath();
+  ctx.ellipse(x, y + PLAYER_RADIUS - 2, PLAYER_RADIUS * 0.9, 4, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+export function drawPlayer(ctx, player, time) {
+  drawPlayerShadow(ctx, player.x, player.y);
+  const team = player.team;
+
+  // Controlled-player ring and arrow.
+  if (player.controlled) {
+    ctx.strokeStyle = '#ffd166';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(player.x, player.y, PLAYER_RADIUS + 5, 0, Math.PI * 2);
+    ctx.stroke();
+    const bob = Math.sin(time * 6) * 3;
+    ctx.fillStyle = '#ffd166';
+    ctx.beginPath();
+    ctx.moveTo(player.x, player.y - PLAYER_RADIUS - 16 + bob);
+    ctx.lineTo(player.x - 6, player.y - PLAYER_RADIUS - 26 + bob);
+    ctx.lineTo(player.x + 6, player.y - PLAYER_RADIUS - 26 + bob);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Body: shirt circle with a darker ring, shorts, head.
+  ctx.fillStyle = team.shorts;
+  ctx.beginPath();
+  ctx.arc(player.x, player.y + 4, PLAYER_RADIUS - 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = team.shirt;
+  ctx.beginPath();
+  ctx.arc(player.x, player.y, PLAYER_RADIUS, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = team.shirtDark;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(player.x, player.y, PLAYER_RADIUS - 1, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Shirt number.
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 11px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(player.number), player.x, player.y + 1);
+
+  // Facing tick.
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(player.x + Math.cos(player.facing) * (PLAYER_RADIUS - 2), player.y + Math.sin(player.facing) * (PLAYER_RADIUS - 2));
+  ctx.lineTo(player.x + Math.cos(player.facing) * (PLAYER_RADIUS + 5), player.y + Math.sin(player.facing) * (PLAYER_RADIUS + 5));
+  ctx.stroke();
+
+  // Receiver highlight for an incoming pass.
+  if (player.passTarget) {
+    const pulse = 0.5 + 0.5 * Math.sin(time * 8);
+    ctx.strokeStyle = 'rgba(255, 209, 102, ' + (0.5 + pulse * 0.5) + ')';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(player.x, player.y, PLAYER_RADIUS + 9, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
+export function drawBall(ctx, ball) {
+  // Motion trail: fading dots behind a fast ball.
+  for (let i = 0; i < ball.trail.length; i++) {
+    const point = ball.trail[i];
+    const alpha = (i / ball.trail.length) * 0.35;
+    ctx.fillStyle = 'rgba(255, 255, 255, ' + alpha + ')';
+    ctx.beginPath();
+    ctx.arc(point.x, point.y - point.z * 22, BALL_RADIUS * 0.7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Shadow stays on the grass; the ball itself rises with z.
+  const lift = ball.z * 22;
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
+  ctx.beginPath();
+  ctx.ellipse(ball.x, ball.y + BALL_RADIUS, BALL_RADIUS * (1 - Math.min(0.4, ball.z * 0.1)), 3.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(ball.x, ball.y - lift, BALL_RADIUS, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#222222';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  // Black pentagon patches so the ball reads at speed.
+  ctx.fillStyle = '#222222';
+  ctx.beginPath();
+  ctx.arc(ball.x, ball.y - lift, 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(ball.x - 5, ball.y - lift + 4, 2, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(ball.x + 5, ball.y - lift - 3, 2, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+export function drawConfetti(ctx, particles) {
+  for (const p of particles) {
+    ctx.fillStyle = p.color;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.rotation);
+    ctx.fillRect(-3, -2, 6, 4);
+    ctx.restore();
+  }
+}
+
+export function drawGoalBanner(ctx, banner, time) {
+  const scale = 1 + 0.06 * Math.sin(time * 10);
+  ctx.save();
+  ctx.translate(CANVAS_W / 2, 200);
+  ctx.scale(scale, scale);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 64px system-ui, sans-serif';
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = 'rgba(30, 10, 50, 0.9)';
+  ctx.strokeText('GOOOL!', 0, 0);
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText('GOOOL!', 0, 0);
+  ctx.restore();
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 22px system-ui, sans-serif';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(banner, CANVAS_W / 2, 248);
+}
+
+export function drawCentreText(ctx, lines, y) {
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  let cursor = y;
+  for (const line of lines) {
+    ctx.font = line.font;
+    ctx.fillStyle = line.color;
+    if (line.stroke) {
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = 'rgba(20, 10, 40, 0.85)';
+      ctx.strokeText(line.text, CANVAS_W / 2, cursor);
+    }
+    ctx.fillText(line.text, CANVAS_W / 2, cursor);
+    cursor += line.gap;
+  }
+}
+
+export function drawMenu(ctx, time) {
+  ctx.fillStyle = 'rgba(20, 10, 40, 0.55)';
+  ctx.fillRect(0, HUD_H, CANVAS_W, CANVAS_H - HUD_H);
+  drawCentreText(ctx, [
+    { text: 'DERBY SENJA', font: 'bold 72px system-ui, sans-serif', color: '#ffd166', stroke: true, gap: 76 },
+    { text: 'Derby matahari terbenam di pelabuhan  ·  Senja FC vs Pelabuhan Utd', font: '20px system-ui, sans-serif', color: '#ffffff', gap: 44 },
+    { text: '5 lawan 5  ·  2 babak 60 detik  ·  Siapa yang pulang membawa senja?', font: '16px system-ui, sans-serif', color: '#ffe9a8', gap: 64 },
+  ], 190);
+  const blink = 0.55 + 0.45 * Math.sin(time * 4);
+  ctx.globalAlpha = blink;
+  drawCentreText(ctx, [
+    { text: 'Tekan ENTER untuk kick-off', font: 'bold 26px system-ui, sans-serif', color: '#ffffff', stroke: true, gap: 0 },
+  ], 420);
+  ctx.globalAlpha = 1;
+  drawCentreText(ctx, [
+    { text: 'Gerak: WASD / Panah      Umpan: Spasi / Klik kiri      Tembak: Enter / J / Klik kanan', font: '15px system-ui, sans-serif', color: '#e8e8e8', gap: 26 },
+    { text: 'Sprint: Shift (stamina)      Tackle: X      Ganti pemain: Q      Jeda: P      Suara: M', font: '15px system-ui, sans-serif', color: '#e8e8e8', gap: 0 },
+  ], 480);
+}
+
+export function drawCountdown(ctx, count) {
+  ctx.fillStyle = 'rgba(20, 10, 40, 0.45)';
+  ctx.fillRect(0, HUD_H, CANVAS_W, CANVAS_H - HUD_H);
+  drawCentreText(ctx, [
+    { text: String(count), font: 'bold 120px system-ui, sans-serif', color: '#ffd166', stroke: true, gap: 0 },
+  ], CANVAS_H / 2);
+}
+
+export function drawHalfTime(ctx, match) {
+  ctx.fillStyle = 'rgba(20, 10, 40, 0.6)';
+  ctx.fillRect(0, HUD_H, CANVAS_W, CANVAS_H - HUD_H);
+  drawCentreText(ctx, [
+    { text: 'BABAK PERTAMA SELESAI', font: 'bold 44px system-ui, sans-serif', color: '#ffd166', stroke: true, gap: 60 },
+    { text: HOME.name + ' ' + match.homeGoals + '  -  ' + match.awayGoals + ' ' + AWAY.name, font: 'bold 30px system-ui, sans-serif', color: '#ffffff', gap: 46 },
+    { text: 'Istirahat sebentar — babak kedua segera dimulai', font: '17px system-ui, sans-serif', color: '#e8e8e8', gap: 0 },
+  ], 260);
+}
+
+export function drawFullTime(ctx, match) {
+  ctx.fillStyle = 'rgba(20, 10, 40, 0.68)';
+  ctx.fillRect(0, HUD_H, CANVAS_W, CANVAS_H - HUD_H);
+  const winner = match.homeGoals > match.awayGoals ? HOME.name : match.awayGoals > match.homeGoals ? AWAY.name : null;
+  const title = winner ? winner + ' MENANG!' : 'IMBANG!';
+  const sub = winner
+    ? 'Skor akhir ' + match.homeGoals + ' - ' + match.awayGoals + ' — senja jadi milik ' + winner
+    : 'Skor akhir ' + match.homeGoals + ' - ' + match.awayGoals + ' — tak ada yang pulang kalah';
+  drawCentreText(ctx, [
+    { text: 'FULL TIME', font: 'bold 30px system-ui, sans-serif', color: '#ffffff', gap: 64 },
+    { text: title, font: 'bold 56px system-ui, sans-serif', color: '#ffd166', stroke: true, gap: 58 },
+    { text: sub, font: '20px system-ui, sans-serif', color: '#ffffff', gap: 70 },
+    { text: 'Tekan R untuk main lagi', font: 'bold 22px system-ui, sans-serif', color: '#ffe9a8', gap: 0 },
+  ], 210);
+}
+
+export function drawPaused(ctx) {
+  ctx.fillStyle = 'rgba(20, 10, 40, 0.6)';
+  ctx.fillRect(0, HUD_H, CANVAS_W, CANVAS_H - HUD_H);
+  drawCentreText(ctx, [
+    { text: 'JEDA', font: 'bold 56px system-ui, sans-serif', color: '#ffd166', stroke: true, gap: 50 },
+    { text: 'Tekan P untuk lanjut  ·  R untuk mulai ulang', font: '18px system-ui, sans-serif', color: '#ffffff', gap: 0 },
+  ], 300);
+}
+
+export function drawHelpOverlay(ctx) {
+  ctx.fillStyle = 'rgba(20, 10, 40, 0.82)';
+  ctx.fillRect(120, 120, CANVAS_W - 240, 360);
+  ctx.strokeStyle = '#ffd166';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(120, 120, CANVAS_W - 240, 360);
+  drawCentreText(ctx, [
+    { text: 'CARA MAIN', font: 'bold 30px system-ui, sans-serif', color: '#ffd166', gap: 44 },
+    { text: 'WASD / Panah — gerakkan pemain (lingkar kuning)', font: '16px system-ui, sans-serif', color: '#ffffff', gap: 28 },
+    { text: 'Spasi / klik kiri — umpan ke rekan searah hadap', font: '16px system-ui, sans-serif', color: '#ffffff', gap: 28 },
+    { text: 'Enter / J / klik kanan — tembak ke gawang lawan', font: '16px system-ui, sans-serif', color: '#ffffff', gap: 28 },
+    { text: 'Shift — sprint (pakai stamina)      X — tackle', font: '16px system-ui, sans-serif', color: '#ffffff', gap: 28 },
+    { text: 'Q — ganti pemain      P — jeda      M — suara', font: '16px system-ui, sans-serif', color: '#ffffff', gap: 28 },
+    { text: 'Bola memantul di garis — tak ada lemparan ke dalam.', font: '16px system-ui, sans-serif', color: '#ffe9a8', gap: 40 },
+    { text: 'Tekan H untuk menutup', font: '16px system-ui, sans-serif', color: '#ffffff', gap: 0 },
+  ], 168);
+}
+
+export function drawBottomHint(ctx) {
+  // A dark strip keeps the hint readable over the bottom crowd stand.
+  ctx.fillStyle = 'rgba(20, 10, 40, 0.6)';
+  ctx.fillRect(0, CANVAS_H - 22, CANVAS_W, 22);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '12px system-ui, sans-serif';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.fillText('WASD gerak  ·  Spasi umpan  ·  Enter tembak  ·  Shift sprint  ·  X tackle  ·  Q ganti pemain  ·  P jeda  ·  H bantuan', CANVAS_W / 2, CANVAS_H - 11);
+}
