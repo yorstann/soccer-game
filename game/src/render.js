@@ -231,7 +231,7 @@ export function drawMenu(ctx, time) {
   drawCentreText(ctx, [
     { text: 'DERBY SENJA', font: 'bold 72px system-ui, sans-serif', color: '#ffd166', stroke: true, gap: 76 },
     { text: 'Derby matahari terbenam di pelabuhan  ·  Senja FC vs Pelabuhan Utd', font: '20px system-ui, sans-serif', color: '#ffffff', gap: 44 },
-    { text: '5 lawan 5  ·  2 babak 60 detik  ·  Siapa yang pulang membawa senja?', font: '16px system-ui, sans-serif', color: '#ffe9a8', gap: 64 },
+    { text: '5 lawan 5  ·  2 babak 60 detik  ·  Seri? Adu penalti!  ·  Siapa yang pulang membawa senja?', font: '16px system-ui, sans-serif', color: '#ffe9a8', gap: 64 },
   ], 190);
   const blink = 0.55 + 0.45 * Math.sin(time * 4);
   ctx.globalAlpha = blink;
@@ -263,20 +263,63 @@ export function drawHalfTime(ctx, match) {
   ], 260);
 }
 
+export function drawCommentaryTicker(ctx, line) {
+  // A play-by-play strip under the scoreboard, so every shot tells the story.
+  ctx.fillStyle = 'rgba(20, 10, 40, 0.72)';
+  ctx.fillRect(0, HUD_H, CANVAS_W, 24);
+  ctx.fillStyle = 'rgba(255, 209, 102, 0.9)';
+  ctx.font = 'bold 12px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('KOMENTAR', 16, HUD_H + 12);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'italic 13px system-ui, sans-serif';
+  ctx.fillText(line.clock + '  —  ' + line.text, 96, HUD_H + 12);
+}
+
 export function drawFullTime(ctx, match) {
   ctx.fillStyle = 'rgba(20, 10, 40, 0.68)';
   ctx.fillRect(0, HUD_H, CANVAS_W, CANVAS_H - HUD_H);
-  const winner = match.homeGoals > match.awayGoals ? HOME.name : match.awayGoals > match.homeGoals ? AWAY.name : null;
-  const title = winner ? winner + ' MENANG!' : 'IMBANG!';
-  const sub = winner
-    ? 'Skor akhir ' + match.homeGoals + ' - ' + match.awayGoals + ' — senja jadi milik ' + winner
-    : 'Skor akhir ' + match.homeGoals + ' - ' + match.awayGoals + ' — tak ada yang pulang kalah';
+  const winner = match.shootoutWinner
+    ? match.shootoutWinner
+    : match.homeGoals > match.awayGoals ? HOME : match.awayGoals > match.homeGoals ? AWAY : null;
+  const title = match.shootoutWinner
+    ? winner.name + ' MENANG ADU PENALTI!'
+    : winner ? winner.name + ' MENANG!' : 'IMBANG!';
+  const sub = match.shootoutWinner
+    ? 'Skor ' + match.homeGoals + ' - ' + match.awayGoals + ' · adu penalti ' + match.shootoutScore + ' — senja jadi milik ' + winner.name
+    : winner
+      ? 'Skor akhir ' + match.homeGoals + ' - ' + match.awayGoals + ' — senja jadi milik ' + winner.name
+      : 'Skor akhir ' + match.homeGoals + ' - ' + match.awayGoals + ' — tak ada yang pulang kalah';
+  const stats = match.stats;
+  const statsLine = 'Tembakan ' + stats.homeShots + '–' + stats.awayShots
+    + '   ·   Penyelamatan ' + stats.homeSaves + '–' + stats.awaySaves;
+  const motm = pickManOfTheMatch(match);
+  const motmLine = motm
+    ? 'Pemain Terbaik: #' + motm.number + ' ' + motm.team.name + ' — ' + motm.goals + ' gol, ' + motm.passes + ' umpan'
+    : 'Pemain Terbaik: —';
   drawCentreText(ctx, [
-    { text: 'FULL TIME', font: 'bold 30px system-ui, sans-serif', color: '#ffffff', gap: 64 },
-    { text: title, font: 'bold 56px system-ui, sans-serif', color: '#ffd166', stroke: true, gap: 58 },
-    { text: sub, font: '20px system-ui, sans-serif', color: '#ffffff', gap: 70 },
+    { text: 'FULL TIME', font: 'bold 30px system-ui, sans-serif', color: '#ffffff', gap: 58 },
+    { text: title, font: 'bold 52px system-ui, sans-serif', color: '#ffd166', stroke: true, gap: 52 },
+    { text: sub, font: '20px system-ui, sans-serif', color: '#ffffff', gap: 40 },
+    { text: statsLine, font: '17px system-ui, sans-serif', color: '#ffe9a8', gap: 30 },
+    { text: motmLine, font: 'bold 19px system-ui, sans-serif', color: '#7ee0e0', gap: 56 },
     { text: 'Tekan R untuk main lagi', font: 'bold 22px system-ui, sans-serif', color: '#ffe9a8', gap: 0 },
-  ], 210);
+  ], 170);
+}
+
+// Man of the Match: most goals, then most passes, across both teams.
+function pickManOfTheMatch(match) {
+  const stats = match.stats;
+  let best = null;
+  for (const p of match.homePlayers.concat(match.awayPlayers)) {
+    const goals = stats.playerGoals[p.id] || 0;
+    const passes = stats.playerPasses[p.id] || 0;
+    const score = goals * 3 + passes;
+    if (score <= 0) continue;
+    if (!best || score > best.score) best = { number: p.number, team: p.team, goals, passes, score };
+  }
+  return best;
 }
 
 export function drawPaused(ctx) {
@@ -301,6 +344,7 @@ export function drawHelpOverlay(ctx) {
     { text: 'Enter / J / klik kanan — tembak ke gawang lawan', font: '16px system-ui, sans-serif', color: '#ffffff', gap: 28 },
     { text: 'Shift — sprint (pakai stamina)      X — tackle', font: '16px system-ui, sans-serif', color: '#ffffff', gap: 28 },
     { text: 'Q — ganti pemain      P — jeda      M — suara', font: '16px system-ui, sans-serif', color: '#ffffff', gap: 28 },
+    { text: 'Adu penalti: ← / → pilih arah, Enter / klik untuk menembak', font: '16px system-ui, sans-serif', color: '#ffe9a8', gap: 28 },
     { text: 'Bola memantul di garis — tak ada lemparan ke dalam.', font: '16px system-ui, sans-serif', color: '#ffe9a8', gap: 40 },
     { text: 'Tekan H untuk menutup', font: '16px system-ui, sans-serif', color: '#ffffff', gap: 0 },
   ], 168);

@@ -92,6 +92,8 @@ export function createInput(canvas) {
       restart: input.restartPressed,
       mute: input.mutePressed,
       help: input.helpPressed,
+      // Raw mouse click, so the shootout can aim by click zone.
+      mousePass: input.mousePass,
     };
     input.passPressed = false;
     input.shootPressed = false;
