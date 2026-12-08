@@ -2,8 +2,8 @@
 // One clear job: the ball's movement and what happens when it crosses a line.
 
 import {
-  PITCH, PITCH_CY, GOAL_TOP, GOAL_BOTTOM, BALL_RADIUS, PLAYER_RADIUS,
-  clamp, distance, angleTo,
+  PITCH, PITCH_CX, PITCH_CY, GOAL_TOP, GOAL_BOTTOM, BALL_RADIUS, PLAYER_RADIUS,
+  HOME, AWAY, clamp, distance, angleTo,
 } from './config.js';
 import { nearestOutfieldPlayer } from './players.js';
 
@@ -26,6 +26,7 @@ export function createBall() {
 export function giveBall(ball, player) {
   ball.owner = player;
   player.hasBall = true;
+  ball.lastTouch = player;
   ball.vx = 0;
   ball.vy = 0;
   ball.z = 0;
@@ -86,7 +87,66 @@ export function shootBall(ball, shooter, power) {
   ball.intendedReceiver = null;
 }
 
-export function updateBall(ball, homePlayers, awayPlayers, dt, onGoal) {
+// Where the ball left the pitch, and who takes the set piece for it.
+// Touchlines: throw-in for the team that did not touch it last.
+// Goal lines outside the mouth: corner when a defender touched it last,
+// goal kick when an attacker did. Returns null while the ball is in play.
+function outOfPlay(ball) {
+  const lastTeam = ball.lastTouch ? ball.lastTouch.team : HOME;
+  if (ball.y < PITCH.y - 2 || ball.y > PITCH.y + PITCH.h + 2) {
+    return {
+      kind: 'throw',
+      team: lastTeam === HOME ? AWAY : HOME,
+      spot: {
+        x: clamp(ball.x, PITCH.x + 30, PITCH.x + PITCH.w - 30),
+        y: ball.y < PITCH_CY ? PITCH.y : PITCH.y + PITCH.h,
+      },
+    };
+  }
+  const inMouth = ball.y > GOAL_TOP && ball.y < GOAL_BOTTOM;
+  if (!inMouth && (ball.x < PITCH.x - 2 || ball.x > PITCH.x + PITCH.w + 2)) {
+    const leftGoal = ball.x < PITCH_CX;
+    // The team attacking the goal this ball crossed.
+    const attacking = leftGoal ? AWAY : HOME;
+    const defending = leftGoal ? HOME : AWAY;
+    if (lastTeam === attacking) {
+      return {
+        kind: 'goalkick',
+        team: defending,
+        spot: {
+          x: leftGoal ? PITCH.x + 70 : PITCH.x + PITCH.w - 70,
+          y: ball.y < PITCH_CY ? PITCH_CY - 40 : PITCH_CY + 40,
+        },
+      };
+    }
+    return {
+      kind: 'corner',
+      team: attacking,
+      spot: {
+        x: leftGoal ? PITCH.x : PITCH.x + PITCH.w,
+        y: ball.y < PITCH_CY ? PITCH.y : PITCH.y + PITCH.h,
+      },
+    };
+  }
+  return null;
+}
+
+// Deliver a set piece from the spot, along the taker's aim. A driven
+// delivery (corners) is faster and flatter than a floated one.
+export function deliverSetPiece(ball, from, angle, kind, driven) {
+  releaseBall(ball);
+  let speed = kind === 'corner' ? 560 : kind === 'goalkick' ? 720 : 400;
+  if (driven) speed *= 1.25;
+  ball.x = from.x;
+  ball.y = from.y;
+  ball.vx = Math.cos(angle) * speed;
+  ball.vy = Math.sin(angle) * speed;
+  ball.z = kind === 'throw' ? 0.35 : driven ? 0.15 : 0.5;
+  ball.vz = kind === 'throw' ? 1.6 : driven ? 1.2 : 3.2;
+  ball.trail = [];
+}
+
+export function updateBall(ball, homePlayers, awayPlayers, dt, onGoal, onOut) {
   const allPlayers = homePlayers.concat(awayPlayers);
   ball.trail.push({ x: ball.x, y: ball.y, z: ball.z });
   if (ball.trail.length > 10) ball.trail.shift();
@@ -127,25 +187,15 @@ export function updateBall(ball, homePlayers, awayPlayers, dt, onGoal) {
     return;
   }
 
-  // Bounce off the end lines outside the mouth and off the side lines:
-  // no throw-ins, the game keeps flowing. Inside the mouth the ball is
-  // allowed through to the goal line, where the check above scores it.
-  const inMouth = ball.y > GOAL_TOP && ball.y < GOAL_BOTTOM;
-  if (ball.x < PITCH.x + BALL_RADIUS && !inMouth) {
-    ball.x = PITCH.x + BALL_RADIUS;
-    ball.vx = Math.abs(ball.vx) * 0.55;
-  }
-  if (ball.x > PITCH.x + PITCH.w - BALL_RADIUS && !inMouth) {
-    ball.x = PITCH.x + PITCH.w - BALL_RADIUS;
-    ball.vx = -Math.abs(ball.vx) * 0.55;
-  }
-  if (ball.y < PITCH.y + BALL_RADIUS) {
-    ball.y = PITCH.y + BALL_RADIUS;
-    ball.vy = Math.abs(ball.vy) * 0.55;
-  }
-  if (ball.y > PITCH.y + PITCH.h - BALL_RADIUS) {
-    ball.y = PITCH.y + PITCH.h - BALL_RADIUS;
-    ball.vy = -Math.abs(ball.vy) * 0.55;
+  // The ball leaves the pitch: a set piece, not a bounce. The team that
+  // did not touch it last takes the throw-in; over a goal line it is a
+  // corner when a defender touched it last, a goal kick when an attacker did.
+  // Inside the mouth the ball is allowed through to the goal line, where
+  // the check above scores it.
+  const out = outOfPlay(ball);
+  if (out) {
+    if (onOut) onOut(out.kind, out.team, out.spot);
+    return;
   }
 
   // A slow ball near a player is trapped: the nearest player takes it.

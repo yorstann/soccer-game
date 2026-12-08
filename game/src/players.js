@@ -6,7 +6,7 @@ import {
   PITCH, PITCH_CX, PITCH_CY, FORMATION, PLAYER_RADIUS,
   WALK_SPEED, SPRINT_MULTIPLIER, STAMINA_MAX,
   STAMINA_DRAIN_PER_SECOND, STAMINA_REGEN_PER_SECOND,
-  clamp, distance, angleTo,
+  AWAY, clamp, distance, angleTo,
 } from './config.js';
 
 export function formationSpot(team, index, ballX, ballY) {
@@ -135,14 +135,19 @@ export function updateControlledPlayer(player, input, dt) {
 
 // AI for one player: chase the ball when nearest, hold shape otherwise;
 // with the ball, dribble toward goal and shoot in range.
-export function updateAiPlayer(player, teammates, opponents, ball, dt, time) {
+export function updateAiPlayer(player, teammates, opponents, ball, dt, time, diff) {
   const isBallCarrier = ball.owner === player;
   const myTeamHasBall = ball.owner && ball.owner.team === player.team;
   const nearest = nearestOutfieldPlayer(teammates, ball.x, ball.y);
   const isNearest = nearest === player;
+  // Difficulty scales the away side only: the derby gets harder without
+  // changing how your own team feels. Home AI always plays at PRO.
+  const away = player.team === AWAY;
+  const speedFactor = away && diff ? diff.aiSpeed : 1;
+  const shotDist = away && diff ? diff.aiShotDist : 210;
 
   if (player.role === 'GK') {
-    updateGoalkeeper(player, ball, dt);
+    updateGoalkeeper(player, ball, dt, diff);
     return;
   }
 
@@ -154,13 +159,13 @@ export function updateAiPlayer(player, teammates, opponents, ball, dt, time) {
       const d = distance(player.x, player.y, o.x, o.y);
       return d < best.d ? { player: o, d } : best;
     }, { player: null, d: Infinity });
-    if (distToGoal < 210 && nearestOpponent.d > 46) {
+    if (distToGoal < shotDist && nearestOpponent.d > 46) {
       player.aiWantsShot = true;
     } else if (nearestOpponent.d < 30 && time - (player.lastPassAt || -99) > 1.2) {
       player.aiWantsPass = true;
       player.lastPassAt = time;
     } else {
-      moveToward(player, goalX, PITCH_CY + Math.sin(time * 0.7 + player.id) * 60, dt, WALK_SPEED * 0.92);
+      moveToward(player, goalX, PITCH_CY + Math.sin(time * 0.7 + player.id) * 60, dt, WALK_SPEED * 0.92 * speedFactor);
     }
     applyBounds(player);
     return;
@@ -170,27 +175,29 @@ export function updateAiPlayer(player, teammates, opponents, ball, dt, time) {
     // Support run: push up into space ahead of the ball.
     const spot = formationSpot(player.team, player.id % 5, ball.x, ball.y);
     const pushX = (player.team.attackDir === 1 ? 46 : -46) * (ball.owner ? 1 : 0);
-    moveToward(player, clamp(spot.x + pushX, PITCH.x + 14, PITCH.x + PITCH.w - 14), spot.y, dt, WALK_SPEED * 0.8);
+    moveToward(player, clamp(spot.x + pushX, PITCH.x + 14, PITCH.x + PITCH.w - 14), spot.y, dt, WALK_SPEED * 0.8 * speedFactor);
   } else if (isNearest) {
     // Press the ball carrier.
-    moveToward(player, ball.x, ball.y, dt, WALK_SPEED * 1.02);
+    moveToward(player, ball.x, ball.y, dt, WALK_SPEED * 1.02 * speedFactor);
   } else {
     // Hold the team shape.
     const spot = formationSpot(player.team, player.id % 5, ball.x, ball.y);
-    moveToward(player, spot.x, spot.y, dt, WALK_SPEED * 0.75);
+    moveToward(player, spot.x, spot.y, dt, WALK_SPEED * 0.75 * speedFactor);
   }
   applyBounds(player);
 }
 
 // Goalkeeper: shuffle along the goal line tracking the ball, dive at shots.
 // A dive commits to a guessed height, so a well-placed shot beats the keeper.
-function updateGoalkeeper(player, ball, dt) {
+function updateGoalkeeper(player, ball, dt, diff) {
   const goalX = player.team.attackDir === 1 ? PITCH.x + 14 : PITCH.x + PITCH.w - 14;
   const targetY = clamp(ball.y, PITCH_CY - 58, PITCH_CY + 58);
   const shotIncoming = ball.z > 0.2 && ball.speed > 420 && Math.abs(ball.x - goalX) < 190;
   if (shotIncoming && player.diveError === undefined) {
     // Commit to a guess: up to 55px off the ball's line, either way.
-    player.diveError = (Math.random() - 0.5) * 110;
+    // On higher difficulties the away keeper guesses closer to the ball.
+    const errorFactor = player.team === AWAY && diff ? diff.keeperError : 1;
+    player.diveError = (Math.random() - 0.5) * 110 * errorFactor;
   }
   if (!shotIncoming) player.diveError = undefined;
   const diving = shotIncoming;
@@ -212,6 +219,7 @@ export function tryTackle(player, ball) {
   if (d > PLAYER_RADIUS + 16) return false;
   player.tackleCooldown = 1.1;
   const angle = angleTo(ball.owner.x, ball.owner.y, player.x, player.y);
+  ball.lastTouch = player;
   ball.owner = null;
   ball.vx = Math.cos(angle) * 260;
   ball.vy = Math.sin(angle) * 260;

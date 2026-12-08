@@ -65,6 +65,20 @@ export const STAMINA_MAX = 100;
 export const STAMINA_DRAIN_PER_SECOND = 34;
 export const STAMINA_REGEN_PER_SECOND = 22;
 
+// Difficulty levels, picked on the menu: they scale the away side only,
+// so the derby gets harder without changing how your own team feels.
+export const DIFFICULTY = [
+  { key: 'pemula', label: 'PEMULA', hint: 'lawan santai', aiSpeed: 0.86, aiShotDist: 165, keeperError: 1.6 },
+  { key: 'pro', label: 'PRO', hint: 'lawan seimbang', aiSpeed: 1.0, aiShotDist: 210, keeperError: 1.0 },
+  { key: 'legenda', label: 'LEGENDA', hint: 'lawan galak', aiSpeed: 1.14, aiShotDist: 250, keeperError: 0.6 },
+];
+export const DEFAULT_DIFFICULTY = 1;
+
+// Set pieces: aiming turns at this rate; the away taker delivers on his own
+// after this many seconds of aiming.
+export const SETPIECE_AIM_SPEED = 2.6;
+export const SETPIECE_AI_DELAY = 1.0;
+
 // A seeded random generator so screenshot presets are reproducible.
 export function mulberry32(seed) {
   let a = seed >>> 0;

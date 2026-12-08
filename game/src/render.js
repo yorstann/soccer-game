@@ -4,7 +4,7 @@
 import {
   CANVAS_W, CANVAS_H, HUD_H, PITCH, PITCH_CX, PITCH_CY,
   GOAL_TOP, GOAL_BOTTOM, PLAYER_RADIUS, BALL_RADIUS,
-  formatClock, HOME, AWAY,
+  DIFFICULTY, formatClock, HOME, AWAY,
 } from './config.js';
 
 export function drawScoreboard(ctx, match) {
@@ -208,6 +208,71 @@ export function drawGoalBanner(ctx, banner, time) {
   ctx.fillText(banner, CANVAS_W / 2, 248);
 }
 
+const SETPIECE_LABELS = { throw: 'LEMPARAN KE DALAM', corner: 'TENDANGAN SUDUT', goalkick: 'TENDANGAN GAWANG' };
+
+// The set-piece scene: a banner naming the restart, and a pulsing aim
+// arrow from the ball so the delivery direction is a visible decision.
+export function drawSetpiece(ctx, match, time) {
+  const s = match.setpiece;
+  if (!s) return;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 40px system-ui, sans-serif';
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = 'rgba(20, 10, 40, 0.9)';
+  ctx.strokeText(SETPIECE_LABELS[s.kind], CANVAS_W / 2, 140);
+  ctx.fillStyle = '#ffd166';
+  ctx.fillText(SETPIECE_LABELS[s.kind], CANVAS_W / 2, 140);
+  ctx.font = 'bold 19px system-ui, sans-serif';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(s.team.name + ' mengeksekusi — #' + s.taker.number + ' di titik bola mati', CANVAS_W / 2, 176);
+
+  // Aim arrow from the ball toward the delivery target.
+  const len = 150;
+  const ax = s.spot.x + Math.cos(s.aim) * len;
+  const ay = s.spot.y + Math.sin(s.aim) * len;
+  const pulse = 0.6 + 0.4 * Math.sin(time * 5);
+  ctx.strokeStyle = 'rgba(255, 209, 102, ' + pulse + ')';
+  ctx.lineWidth = 4;
+  ctx.setLineDash([12, 8]);
+  ctx.beginPath();
+  ctx.moveTo(s.spot.x, s.spot.y);
+  ctx.lineTo(ax, ay);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(255, 209, 102, ' + pulse + ')';
+  ctx.beginPath();
+  ctx.moveTo(ax + Math.cos(s.aim) * 14, ay + Math.sin(s.aim) * 14);
+  ctx.lineTo(ax + Math.cos(s.aim + 2.5) * 12, ay + Math.sin(s.aim + 2.5) * 12);
+  ctx.lineTo(ax + Math.cos(s.aim - 2.5) * 12, ay + Math.sin(s.aim - 2.5) * 12);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 209, 102, 0.85)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(ax, ay, 10, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Hint line on the same dark strip the bottom hint uses in open play,
+  // so it stays readable over the crowd stand.
+  ctx.fillStyle = 'rgba(20, 10, 40, 0.6)';
+  ctx.fillRect(0, CANVAS_H - 22, CANVAS_W, 22);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  if (s.team === HOME) {
+    const blink = 0.6 + 0.4 * Math.sin(time * 4);
+    ctx.globalAlpha = blink;
+    ctx.font = 'bold 16px system-ui, sans-serif';
+    ctx.fillStyle = '#ffe9a8';
+    ctx.fillText('← → atur arah  ·  Spasi eksekusi  ·  Enter tendangan keras', CANVAS_W / 2, CANVAS_H - 11);
+    ctx.globalAlpha = 1;
+  } else {
+    ctx.font = '15px system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.fillText(s.team.name + ' bersiap mengeksekusi…', CANVAS_W / 2, CANVAS_H - 11);
+  }
+}
+
 export function drawCentreText(ctx, lines, y) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -225,24 +290,52 @@ export function drawCentreText(ctx, lines, y) {
   }
 }
 
-export function drawMenu(ctx, time) {
+export function drawMenu(ctx, time, difficultyIndex) {
+  const selected = difficultyIndex === undefined ? 1 : difficultyIndex;
   ctx.fillStyle = 'rgba(20, 10, 40, 0.55)';
   ctx.fillRect(0, HUD_H, CANVAS_W, CANVAS_H - HUD_H);
   drawCentreText(ctx, [
     { text: 'DERBY SENJA', font: 'bold 72px system-ui, sans-serif', color: '#ffd166', stroke: true, gap: 76 },
     { text: 'Derby matahari terbenam di pelabuhan  ·  Senja FC vs Pelabuhan Utd', font: '20px system-ui, sans-serif', color: '#ffffff', gap: 44 },
-    { text: '5 lawan 5  ·  2 babak 60 detik  ·  Seri? Adu penalti!  ·  Siapa yang pulang membawa senja?', font: '16px system-ui, sans-serif', color: '#ffe9a8', gap: 64 },
+    { text: '5 lawan 5  ·  2 babak 60 detik  ·  Bola mati: lemparan, sudut, tendangan gawang', font: '16px system-ui, sans-serif', color: '#ffe9a8', gap: 64 },
   ], 190);
+  // Difficulty picker: three boxes, the selected one lit up.
+  const boxW = 150;
+  const boxH = 38;
+  const gapX = 18;
+  const totalW = boxW * 3 + gapX * 2;
+  const startX = (CANVAS_W - totalW) / 2;
+  const boxY = 386;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < DIFFICULTY.length; i++) {
+    const x = startX + i * (boxW + gapX);
+    const on = i === selected;
+    ctx.fillStyle = on ? '#ffd166' : 'rgba(20, 10, 40, 0.65)';
+    ctx.fillRect(x, boxY, boxW, boxH);
+    ctx.lineWidth = on ? 3 : 2;
+    ctx.strokeStyle = on ? '#ffffff' : 'rgba(255, 255, 255, 0.5)';
+    ctx.strokeRect(x, boxY, boxW, boxH);
+    ctx.fillStyle = on ? '#241536' : '#ffffff';
+    ctx.font = 'bold 18px system-ui, sans-serif';
+    ctx.fillText(DIFFICULTY[i].label, x + boxW / 2, boxY + boxH / 2 - 7);
+    ctx.fillStyle = on ? '#241536' : 'rgba(255, 255, 255, 0.75)';
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.fillText(DIFFICULTY[i].hint, x + boxW / 2, boxY + boxH / 2 + 11);
+  }
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.font = '14px system-ui, sans-serif';
+  ctx.fillText('← → pilih level  ·  1 / 2 / 3 langsung', CANVAS_W / 2, boxY + boxH + 20);
   const blink = 0.55 + 0.45 * Math.sin(time * 4);
   ctx.globalAlpha = blink;
   drawCentreText(ctx, [
     { text: 'Tekan ENTER untuk kick-off', font: 'bold 26px system-ui, sans-serif', color: '#ffffff', stroke: true, gap: 0 },
-  ], 420);
+  ], 484);
   ctx.globalAlpha = 1;
   drawCentreText(ctx, [
     { text: 'Gerak: WASD / Panah      Umpan: Spasi / Klik kiri      Tembak: Enter / J / Klik kanan', font: '15px system-ui, sans-serif', color: '#e8e8e8', gap: 26 },
     { text: 'Sprint: Shift (stamina)      Tackle: X      Ganti pemain: Q      Jeda: P      Suara: M', font: '15px system-ui, sans-serif', color: '#e8e8e8', gap: 0 },
-  ], 480);
+  ], 524);
 }
 
 export function drawCountdown(ctx, count) {
@@ -292,8 +385,10 @@ export function drawFullTime(ctx, match) {
       ? 'Skor akhir ' + match.homeGoals + ' - ' + match.awayGoals + ' — senja jadi milik ' + winner.name
       : 'Skor akhir ' + match.homeGoals + ' - ' + match.awayGoals + ' — tak ada yang pulang kalah';
   const stats = match.stats;
+  const setPieces = stats.setPieces.throwIns + stats.setPieces.corners + stats.setPieces.goalKicks;
   const statsLine = 'Tembakan ' + stats.homeShots + '–' + stats.awayShots
-    + '   ·   Penyelamatan ' + stats.homeSaves + '–' + stats.awaySaves;
+    + '   ·   Penyelamatan ' + stats.homeSaves + '–' + stats.awaySaves
+    + '   ·   Bola mati ' + setPieces;
   const motm = pickManOfTheMatch(match);
   const motmLine = motm
     ? 'Pemain Terbaik: #' + motm.number + ' ' + motm.team.name + ' — ' + motm.goals + ' gol, ' + motm.passes + ' umpan'
@@ -345,7 +440,8 @@ export function drawHelpOverlay(ctx) {
     { text: 'Shift — sprint (pakai stamina)      X — tackle', font: '16px system-ui, sans-serif', color: '#ffffff', gap: 28 },
     { text: 'Q — ganti pemain      P — jeda      M — suara', font: '16px system-ui, sans-serif', color: '#ffffff', gap: 28 },
     { text: 'Adu penalti: ← / → pilih arah, Enter / klik untuk menembak', font: '16px system-ui, sans-serif', color: '#ffe9a8', gap: 28 },
-    { text: 'Bola memantul di garis — tak ada lemparan ke dalam.', font: '16px system-ui, sans-serif', color: '#ffe9a8', gap: 40 },
+    { text: 'Bola keluar: lemparan ke dalam, tendangan sudut, tendangan gawang.', font: '16px system-ui, sans-serif', color: '#ffe9a8', gap: 28 },
+    { text: 'Bola mati: ← / → atur arah, Spasi eksekusi, Enter tendangan keras.', font: '16px system-ui, sans-serif', color: '#ffe9a8', gap: 40 },
     { text: 'Tekan H untuk menutup', font: '16px system-ui, sans-serif', color: '#ffffff', gap: 0 },
   ], 168);
 }

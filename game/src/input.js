@@ -17,6 +17,7 @@ export function createInput(canvas) {
     restartPressed: false,
     mutePressed: false,
     helpPressed: false,
+    diffPressed: -1, // 0/1/2 when Digit1/2/3 is pressed, else -1
     mouseX: 0,
     mouseY: 0,
     mousePass: false,
@@ -49,6 +50,9 @@ export function createInput(canvas) {
       case 'KeyR': input.restartPressed = true; break;
       case 'KeyM': input.mutePressed = true; break;
       case 'KeyH': input.helpPressed = true; break;
+      case 'Digit1': input.diffPressed = 0; break;
+      case 'Digit2': input.diffPressed = 1; break;
+      case 'Digit3': input.diffPressed = 2; break;
       default: break;
     }
   }
@@ -92,6 +96,7 @@ export function createInput(canvas) {
       restart: input.restartPressed,
       mute: input.mutePressed,
       help: input.helpPressed,
+      diff: input.diffPressed,
       // Raw mouse click, so the shootout can aim by click zone.
       mousePass: input.mousePass,
     };
@@ -104,6 +109,7 @@ export function createInput(canvas) {
     input.restartPressed = false;
     input.mutePressed = false;
     input.helpPressed = false;
+    input.diffPressed = -1;
     input.mousePass = false;
     input.mouseShoot = false;
     return actions;

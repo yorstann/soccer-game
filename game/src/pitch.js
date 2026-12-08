@@ -68,11 +68,14 @@ export function drawBackdrop(ctx, time) {
 }
 
 function drawCrowd(ctx, excitement, time) {
+  // On a goal the stands erupt in a wave that sweeps across both stands.
+  const waveX = excitement > 0 ? ((time * 260) % (CANVAS_W + 240)) - 120 : -9999;
   for (const dot of crowdDots) {
     const jump = excitement > 0 ? Math.abs(Math.sin(time * 9 + dot.phase)) * 7 * excitement : 0;
+    const wave = excitement > 0 ? Math.max(0, 1 - Math.abs(dot.x - waveX) / 90) * 10 * excitement : 0;
     ctx.fillStyle = dot.color;
     ctx.beginPath();
-    ctx.arc(dot.x, dot.y - jump, dot.size, 0, Math.PI * 2);
+    ctx.arc(dot.x, dot.y - jump - wave, dot.size, 0, Math.PI * 2);
     ctx.fill();
   }
 }

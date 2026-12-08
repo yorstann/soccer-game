@@ -4,17 +4,19 @@
 
 import {
   PITCH, PITCH_CX, PITCH_CY, HALF_SECONDS, GOAL_CELEBRATION_SECONDS,
-  COUNTDOWN_SECONDS, HOME, AWAY, mulberry32, clamp, formatClock,
+  COUNTDOWN_SECONDS, HOME, AWAY, DIFFICULTY, DEFAULT_DIFFICULTY,
+  SETPIECE_AIM_SPEED, SETPIECE_AI_DELAY,
+  mulberry32, clamp, distance, angleTo, formatClock,
 } from './config.js';
-import { createTeam, resetPositions, nearestOutfieldPlayer, updateControlledPlayer, updateAiPlayer, tryTackle, separatePlayers } from './players.js';
-import { createBall, giveBall, passBall, shootBall, updateBall } from './ball.js';
+import { createTeam, resetPositions, formationSpot, nearestOutfieldPlayer, updateControlledPlayer, updateAiPlayer, tryTackle, separatePlayers } from './players.js';
+import { createBall, giveBall, passBall, shootBall, updateBall, deliverSetPiece } from './ball.js';
 import { drawBackdrop, drawPitch } from './pitch.js';
 import { createCommentary, say, latestLine } from './commentary.js';
 import { beginShootout, updateShootout, drawShootout } from './shootout.js';
 import {
   drawScoreboard, drawPlayer, drawBall, drawConfetti, drawGoalBanner,
   drawMenu, drawCountdown, drawHalfTime, drawFullTime, drawPaused,
-  drawHelpOverlay, drawBottomHint, drawCommentaryTicker,
+  drawHelpOverlay, drawBottomHint, drawCommentaryTicker, drawSetpiece,
 } from './render.js';
 
 const CONFETTI_COLORS = ['#ffd166', '#ff7a1a', '#0e9aa8', '#ffffff', '#e07a5f'];
@@ -45,22 +47,39 @@ export function createMatch(sound) {
     passReceiver: null,
     commentary: createCommentary(),
     // Match stats for the full-time summary and Man of the Match.
-    stats: { homeShots: 0, awayShots: 0, homeSaves: 0, awaySaves: 0, playerGoals: {}, playerPasses: {} },
+    stats: { homeShots: 0, awayShots: 0, homeSaves: 0, awaySaves: 0, playerGoals: {}, playerPasses: {}, setPieces: { throwIns: 0, corners: 0, goalKicks: 0 } },
     shotInFlight: false,
     shootout: null,
     shootoutWinner: null,
     shootoutScore: '',
+    // Difficulty picked on the menu; the set piece in progress, if any.
+    difficulty: DEFAULT_DIFFICULTY,
+    setpiece: null,
+    menuPrevLeft: false,
+    menuPrevRight: false,
   };
 }
 
 function resetStats(match) {
-  match.stats = { homeShots: 0, awayShots: 0, homeSaves: 0, awaySaves: 0, playerGoals: {}, playerPasses: {} };
+  match.stats = { homeShots: 0, awayShots: 0, homeSaves: 0, awaySaves: 0, playerGoals: {}, playerPasses: {}, setPieces: { throwIns: 0, corners: 0, goalKicks: 0 } };
   match.shootoutWinner = null;
   match.shootoutScore = '';
 }
 
 export function startKickoff(match) {
   resetPositions(match.homePlayers, match.awayPlayers, match.ball);
+  match.setpiece = null;
+  // Opponents wait outside the centre circle at kickoff, as in real soccer:
+  // otherwise the away midfielder stands on the spot and tackles instantly.
+  for (const p of match.awayPlayers) {
+    if (p.role === 'GK') continue;
+    const d = distance(p.x, p.y, PITCH_CX, PITCH_CY);
+    if (d < 80) {
+      const angle = d < 1 ? 0 : angleTo(PITCH_CX, PITCH_CY, p.x, p.y);
+      p.x = PITCH_CX + Math.cos(angle) * 80;
+      p.y = PITCH_CY + Math.sin(angle) * 80;
+    }
+  }
   // A fresh match (0–0, first half) starts the stats over.
   if (match.homeGoals === 0 && match.awayGoals === 0 && match.half === 1) resetStats(match);
   // Kickoff from the centre spot: the midfielder takes it.
@@ -148,6 +167,121 @@ function switchControl(match, toPlayer) {
   if (toPlayer) toPlayer.controlled = true;
 }
 
+const SETPIECE_LABELS = { throw: 'LEMPARAN KE DALAM', corner: 'TENDANGAN SUDUT', goalkick: 'TENDANGAN GAWANG' };
+const SETPIECE_NOUNS = { throw: 'lemparan ke dalam', corner: 'tendangan sudut', goalkick: 'tendangan gawang' };
+
+// The ball left the pitch: stop play, put the taker on the spot and let
+// the teams set up for the restart. The clock waits while the ball is dead.
+function beginSetPiece(match, kind, team, spot) {
+  const takers = team === HOME ? match.homePlayers : match.awayPlayers;
+  // Nearest outfield player takes it — the keeper takes a goal kick.
+  let taker = null;
+  if (kind === 'goalkick') {
+    taker = takers[0];
+  } else {
+    let best = Infinity;
+    for (const p of takers) {
+      if (p.role === 'GK') continue;
+      const d = distance(p.x, p.y, spot.x, spot.y);
+      if (d < best) {
+        best = d;
+        taker = p;
+      }
+    }
+  }
+  // Both teams fall back to their shape around the dead ball, so the
+  // restart reads as a set piece instead of a scramble.
+  for (const players of [match.homePlayers, match.awayPlayers]) {
+    for (let i = 0; i < players.length; i++) {
+      const p = players[i];
+      if (p === taker) continue;
+      const shape = formationSpot(p.team, i, spot.x, spot.y);
+      p.x = shape.x;
+      p.y = shape.y;
+      p.vx = 0;
+      p.vy = 0;
+    }
+  }
+  // The taker stands a step infield from the ball.
+  const infieldX = spot.x < PITCH_CX ? 18 : -18;
+  const infieldY = spot.y < PITCH_CY ? 18 : -18;
+  taker.x = clamp(spot.x + infieldX, PITCH.x + 14, PITCH.x + PITCH.w - 14);
+  taker.y = clamp(spot.y + infieldY, PITCH.y + 14, PITCH.y + PITCH.h - 14);
+  taker.vx = 0;
+  taker.vy = 0;
+  // Default aim: toward the penalty area the taker's team attacks.
+  const goalX = team.attackDir === 1 ? PITCH.x + PITCH.w : PITCH.x;
+  const aimTarget = kind === 'corner'
+    ? { x: goalX - team.attackDir * 90, y: PITCH_CY - 24 }
+    : kind === 'goalkick'
+      ? { x: spot.x + team.attackDir * 320, y: PITCH_CY }
+      : { x: spot.x + team.attackDir * 220, y: PITCH_CY };
+  match.ball.owner = null;
+  match.ball.x = spot.x;
+  match.ball.y = spot.y;
+  match.ball.vx = 0;
+  match.ball.vy = 0;
+  match.ball.z = 0;
+  match.ball.vz = 0;
+  match.ball.trail = [];
+  match.setpiece = {
+    kind,
+    team,
+    taker,
+    spot: { x: spot.x, y: spot.y },
+    aim: angleTo(spot.x, spot.y, aimTarget.x, aimTarget.y),
+    phaseTimer: 0,
+  };
+  match.state = 'setpiece';
+  match.stateTimer = 0;
+  match.shotInFlight = false;
+  match.stats.setPieces[kind === 'throw' ? 'throwIns' : kind === 'corner' ? 'corners' : 'goalKicks'] += 1;
+  if (team === HOME) switchControl(match, taker);
+  else taker.controlled = false;
+  match.sound.playWhistle(1);
+  say(match.commentary, formatClock(match.clock), SETPIECE_LABELS[kind] + ' — ' + team.name + '.');
+}
+
+function deliverFromSetPiece(match, driven) {
+  const s = match.setpiece;
+  deliverSetPiece(match.ball, s.spot, s.aim, s.kind, driven);
+  match.sound.playKick(driven ? 1 : 0.6);
+  say(match.commentary, formatClock(match.clock), s.team.name + ' mengeksekusi ' + SETPIECE_NOUNS[s.kind] + '.');
+  match.setpiece = null;
+  match.state = 'play';
+  match.stateTimer = 0;
+}
+
+// Aim the delivery with left/right, then put the ball back in play.
+// The away taker delivers on his own after a short pause.
+function updateSetPiece(match, actions, input, dt) {
+  const s = match.setpiece;
+  if (!s) {
+    match.state = 'play';
+    return;
+  }
+  s.phaseTimer += dt;
+  if (s.team === HOME) {
+    if (input.left) s.aim -= SETPIECE_AIM_SPEED * dt;
+    if (input.right) s.aim += SETPIECE_AIM_SPEED * dt;
+    if (actions.mousePass) {
+      s.aim = angleTo(s.spot.x, s.spot.y, input.mouseX, input.mouseY);
+      deliverFromSetPiece(match, false);
+      return;
+    }
+    if (actions.pass) {
+      deliverFromSetPiece(match, false);
+      return;
+    }
+    if (actions.shoot) {
+      deliverFromSetPiece(match, true);
+      return;
+    }
+  } else if (s.phaseTimer >= SETPIECE_AI_DELAY) {
+    deliverFromSetPiece(match, false);
+  }
+}
+
 export function updateMatch(match, input, dt) {
   match.time += dt;
   const actions = input.consumeActions();
@@ -172,6 +306,21 @@ export function updateMatch(match, input, dt) {
 
   switch (match.state) {
     case 'menu': {
+      // Difficulty: left/right cycles the level, 1/2/3 jumps straight to it.
+      if (input.left && !match.menuPrevLeft) {
+        match.difficulty = (match.difficulty + DIFFICULTY.length - 1) % DIFFICULTY.length;
+        match.sound.playClick();
+      }
+      if (input.right && !match.menuPrevRight) {
+        match.difficulty = (match.difficulty + 1) % DIFFICULTY.length;
+        match.sound.playClick();
+      }
+      match.menuPrevLeft = input.left;
+      match.menuPrevRight = input.right;
+      if (actions.diff >= 0 && actions.diff !== match.difficulty) {
+        match.difficulty = actions.diff;
+        match.sound.playClick();
+      }
       if (actions.confirm) {
         match.sound.ensureContext();
         match.sound.playClick();
@@ -253,10 +402,11 @@ export function updateMatch(match, input, dt) {
       }
 
       // Update every player.
+      const diff = DIFFICULTY[match.difficulty];
       for (const p of match.homePlayers) {
         p.tackleCooldown = Math.max(0, p.tackleCooldown - dt);
         if (p === match.controlled) updateControlledPlayer(p, input, dt);
-        else updateAiPlayer(p, match.homePlayers, match.awayPlayers, match.ball, dt, match.time);
+        else updateAiPlayer(p, match.homePlayers, match.awayPlayers, match.ball, dt, match.time, diff);
         if (p.aiWantsShot && match.ball.owner === p) {
           shootBall(match.ball, p, 0.8);
           match.stats.homeShots += 1;
@@ -272,7 +422,7 @@ export function updateMatch(match, input, dt) {
       }
       for (const p of match.awayPlayers) {
         p.tackleCooldown = Math.max(0, p.tackleCooldown - dt);
-        updateAiPlayer(p, match.awayPlayers, match.homePlayers, match.ball, dt, match.time);
+        updateAiPlayer(p, match.awayPlayers, match.homePlayers, match.ball, dt, match.time, diff);
         if (p.aiWantsShot && match.ball.owner === p) {
           shootBall(match.ball, p, 0.8);
           match.stats.awayShots += 1;
@@ -304,7 +454,9 @@ export function updateMatch(match, input, dt) {
       }
 
       separatePlayers(match.homePlayers.concat(match.awayPlayers));
-      updateBall(match.ball, match.homePlayers, match.awayPlayers, dt, (side) => onGoal(match, side));
+      updateBall(match.ball, match.homePlayers, match.awayPlayers, dt,
+        (side) => onGoal(match, side),
+        (kind, team, spot) => beginSetPiece(match, kind, team, spot));
       // A shot in flight ends as a save the moment a keeper gets a touch.
       if (match.shotInFlight) {
         if (match.ball.lastTouch && match.ball.lastTouch.role === 'GK') {
@@ -334,6 +486,23 @@ export function updateMatch(match, input, dt) {
         break;
       }
       updateShootout(match, actions, input, dt);
+      break;
+    }
+    case 'setpiece': {
+      if (actions.pause) {
+        match.stateBeforePause = 'setpiece';
+        match.state = 'paused';
+        break;
+      }
+      if (actions.restart) {
+        match.homeGoals = 0;
+        match.awayGoals = 0;
+        match.half = 1;
+        match.clock = HALF_SECONDS;
+        startKickoff(match);
+        break;
+      }
+      updateSetPiece(match, actions, input, dt);
       break;
     }
     case 'goal': {
@@ -407,16 +576,17 @@ export function renderMatch(ctx, match) {
     drawBall(ctx, match.ball);
   }
 
-  if (match.state === 'menu') drawMenu(ctx, match.time);
+  if (match.state === 'menu') drawMenu(ctx, match.time, match.difficulty);
   else if (match.state === 'countdown') drawCountdown(ctx, Math.max(1, match.countdown));
   else if (match.state === 'goal') drawGoalBanner(ctx, match.goalBanner, match.time);
   else if (match.state === 'halftime') drawHalfTime(ctx, scoreboardMatch);
   else if (match.state === 'shootout') drawShootout(ctx, match, match.time);
+  else if (match.state === 'setpiece' && match.setpiece) drawSetpiece(ctx, match, match.time);
   else if (match.state === 'fulltime') drawFullTime(ctx, match);
   else if (match.state === 'paused') drawPaused(ctx);
 
-  // The commentary ticker narrates play, goals and the shootout.
-  if ((match.state === 'play' || match.state === 'goal' || match.state === 'shootout') && latestLine(match.commentary)) {
+  // The commentary ticker narrates play, goals, set pieces and the shootout.
+  if ((match.state === 'play' || match.state === 'goal' || match.state === 'setpiece' || match.state === 'shootout') && latestLine(match.commentary)) {
     drawCommentaryTicker(ctx, latestLine(match.commentary));
   }
 
@@ -482,7 +652,23 @@ export function applyShotPreset(match, shot, seed) {
     match.ball.z = 0.2;
     match.ball.owner = null;
     spawnConfetti(match, seed || 7);
+    // Freeze mid-wave so the crowd eruption reads in the still image.
+    match.time = 1.5;
     say(match.commentary, '0:21', 'GOOOL! Senja FC mencetak gol! 2–1.');
+    return;
+  }
+  if (shot === 'setpiece') {
+    // A corner for Senja FC: taker set, aim arrow pointing at the box.
+    match.state = 'play';
+    match.homeGoals = 1;
+    match.awayGoals = 1;
+    match.half = 2;
+    match.clock = 18;
+    const spot = { x: PITCH.x + PITCH.w, y: PITCH.y + PITCH.h };
+    beginSetPiece(match, 'corner', HOME, spot);
+    match.setpiece.aim = angleTo(spot.x, spot.y, PITCH.x + PITCH.w - 90, PITCH_CY + 30);
+    match.time = 0.6;
+    say(match.commentary, '0:18', 'Tendangan sudut untuk Senja FC — arahkan dan eksekusi!');
     return;
   }
   if (shot === 'shootout') {
