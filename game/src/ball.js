@@ -70,7 +70,75 @@ export function passBall(ball, passer, teammates) {
   return best;
 }
 
-// Shoot at the opponent's goal. Power rises with distance; the ball rises.
+// Rank the teammates a pass could reach, best first, by the same score
+// passBall uses: near, and in the direction the passer faces. The render
+// layer draws the top two as visible pass lanes.
+export function passOptions(passer, teammates) {
+  const ranked = [];
+  for (const mate of teammates) {
+    if (mate === passer || mate.role === 'GK') continue;
+    const d = distance(passer.x, passer.y, mate.x, mate.y);
+    if (d < 40 || d > 420) continue;
+    const angle = angleTo(passer.x, passer.y, mate.x, mate.y);
+    let diff = Math.abs(angle - passer.facing);
+    if (diff > Math.PI) diff = Math.PI * 2 - diff;
+    ranked.push({ mate, score: d + diff * 160 });
+  }
+  ranked.sort((a, b) => a.score - b.score);
+  return ranked.map((entry) => entry.mate);
+}
+
+// Find a through-ball target without moving anything: a teammate free in
+// space ahead of the passer, running toward goal. Returns { mate, lead }
+// where lead is the point 70px ahead of the runner, or null when no runner
+// is open. The render layer uses this to mark the through-ball lane.
+export function findThroughBallTarget(passer, teammates, opponents) {
+  const goalX = passer.team.attackDir === 1 ? PITCH.x + PITCH.w : PITCH.x;
+  const goalDir = angleTo(passer.x, passer.y, goalX, PITCH_CY);
+  let best = null;
+  let bestScore = Infinity;
+  for (const mate of teammates) {
+    if (mate === passer || mate.role === 'GK') continue;
+    const d = distance(passer.x, passer.y, mate.x, mate.y);
+    if (d < 110 || d > 420) continue;
+    const angle = angleTo(passer.x, passer.y, mate.x, mate.y);
+    let diff = Math.abs(angle - goalDir);
+    if (diff > Math.PI) diff = Math.PI * 2 - diff;
+    if (diff > 0.9) continue; // the runner must be roughly goal-side
+    const lead = { x: mate.x + passer.team.attackDir * 70, y: mate.y };
+    let nearestOpponent = Infinity;
+    for (const o of opponents) {
+      nearestOpponent = Math.min(nearestOpponent, distance(lead.x, lead.y, o.x, o.y));
+    }
+    if (nearestOpponent < 55) continue; // the lane is covered
+    const score = d + diff * 200;
+    if (score < bestScore) {
+      bestScore = score;
+      best = { mate, lead };
+    }
+  }
+  return best;
+}
+
+// A through ball: a teammate is free in space ahead of the passer, running
+// toward goal — lead him by 70px instead of passing to his feet. Returns
+// the receiver, or null when no runner is open. The lead point must be
+// clear of opponents, or the ball runs to the defence.
+export function passThroughBall(ball, passer, teammates, opponents) {
+  const target = findThroughBallTarget(passer, teammates, opponents);
+  if (!target) return null;
+  releaseBall(ball);
+  const angle = angleTo(passer.x, passer.y, target.lead.x, target.lead.y);
+  const d = distance(passer.x, passer.y, target.lead.x, target.lead.y);
+  const speed = clamp(d * 2.8, 340, 660);
+  ball.vx = Math.cos(angle) * speed;
+  ball.vy = Math.sin(angle) * speed;
+  ball.z = 0.15;
+  ball.vz = 0.8;
+  ball.intendedReceiver = target.mate;
+  ball.lastTouch = passer;
+  return target.mate;
+}
 export function shootBall(ball, shooter, power) {
   const goalX = shooter.team.attackDir === 1 ? PITCH.x + PITCH.w + 6 : PITCH.x - 6;
   // Aim at the far corner from the shooter's side: a placed shot, not a central one.

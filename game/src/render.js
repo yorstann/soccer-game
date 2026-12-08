@@ -6,6 +6,7 @@ import {
   GOAL_TOP, GOAL_BOTTOM, PLAYER_RADIUS, BALL_RADIUS,
   DIFFICULTY, formatClock, HOME, AWAY,
 } from './config.js';
+import { passOptions, findThroughBallTarget } from './ball.js';
 
 export function drawScoreboard(ctx, match) {
   // Sunset scoreboard bar across the top.
@@ -177,6 +178,60 @@ export function drawBall(ctx, ball) {
   ctx.fill();
 }
 
+// The charged-shot ring: a gold ring around the striker that fills as the
+// shot charges, flaring red at full charge.
+export function drawChargeRing(ctx, player, charge, time) {
+  const r = PLAYER_RADIUS + 11;
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+  ctx.beginPath();
+  ctx.arc(player.x, player.y, r, 0, Math.PI * 2);
+  ctx.stroke();
+  const filled = charge >= 1;
+  const pulse = filled ? 0.7 + 0.3 * Math.sin(time * 10) : 1;
+  ctx.strokeStyle = filled ? 'rgba(255, 80, 40, ' + pulse + ')' : 'rgba(255, 209, 102, 0.95)';
+  ctx.beginPath();
+  ctx.arc(player.x, player.y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.02, charge));
+  ctx.stroke();
+  if (filled) {
+    ctx.font = 'bold 11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ff5028';
+    ctx.fillText('MAX', player.x, player.y - PLAYER_RADIUS - 38);
+  }
+}
+
+// Pass lanes: dashed lines from the carrier to the two best passing
+// options, so the pass is a visible decision. A through-ball lane — a
+// runner free in space ahead — gets a brighter line and an arrowhead at
+// the point the ball is led to.
+export function drawPassLanes(ctx, ball, passer, teammates, opponents) {
+  const options = passOptions(passer, teammates).slice(0, 2);
+  const through = findThroughBallTarget(passer, teammates, opponents);
+  for (const mate of options) {
+    const isThrough = through && through.mate === mate;
+    ctx.strokeStyle = isThrough ? 'rgba(255, 209, 102, 0.95)' : 'rgba(255, 255, 255, 0.5)';
+    ctx.lineWidth = isThrough ? 3 : 2;
+    ctx.setLineDash([8, 7]);
+    ctx.beginPath();
+    ctx.moveTo(ball.x, ball.y);
+    ctx.lineTo(mate.x, mate.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (isThrough) {
+      const angle = Math.atan2(through.lead.y - ball.y, through.lead.x - ball.x);
+      ctx.fillStyle = 'rgba(255, 209, 102, 0.95)';
+      ctx.beginPath();
+      ctx.moveTo(through.lead.x + Math.cos(angle) * 12, through.lead.y + Math.sin(angle) * 12);
+      ctx.lineTo(through.lead.x + Math.cos(angle + 2.5) * 11, through.lead.y + Math.sin(angle + 2.5) * 11);
+      ctx.lineTo(through.lead.x + Math.cos(angle - 2.5) * 11, through.lead.y + Math.sin(angle - 2.5) * 11);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+}
+
 export function drawConfetti(ctx, particles) {
   for (const p of particles) {
     ctx.fillStyle = p.color;
@@ -297,7 +352,7 @@ export function drawMenu(ctx, time, difficultyIndex) {
   drawCentreText(ctx, [
     { text: 'DERBY SENJA', font: 'bold 72px system-ui, sans-serif', color: '#ffd166', stroke: true, gap: 76 },
     { text: 'Derby matahari terbenam di pelabuhan  ·  Senja FC vs Pelabuhan Utd', font: '20px system-ui, sans-serif', color: '#ffffff', gap: 44 },
-    { text: '5 lawan 5  ·  2 babak 60 detik  ·  Bola mati: lemparan, sudut, tendangan gawang', font: '16px system-ui, sans-serif', color: '#ffe9a8', gap: 64 },
+    { text: '5 lawan 5  ·  2 babak 60 detik  ·  Charge shot, terobosan, goal-cam, bola mati', font: '16px system-ui, sans-serif', color: '#ffe9a8', gap: 64 },
   ], 190);
   // Difficulty picker: three boxes, the selected one lit up.
   const boxW = 150;
@@ -333,7 +388,7 @@ export function drawMenu(ctx, time, difficultyIndex) {
   ], 484);
   ctx.globalAlpha = 1;
   drawCentreText(ctx, [
-    { text: 'Gerak: WASD / Panah      Umpan: Spasi / Klik kiri      Tembak: Enter / J / Klik kanan', font: '15px system-ui, sans-serif', color: '#e8e8e8', gap: 26 },
+    { text: 'Gerak: WASD / Panah      Umpan: Spasi / Klik kiri      Tembak: tahan Enter / J, lepas = keras', font: '15px system-ui, sans-serif', color: '#e8e8e8', gap: 26 },
     { text: 'Sprint: Shift (stamina)      Tackle: X      Ganti pemain: Q      Jeda: P      Suara: M', font: '15px system-ui, sans-serif', color: '#e8e8e8', gap: 0 },
   ], 524);
 }
@@ -436,7 +491,7 @@ export function drawHelpOverlay(ctx) {
     { text: 'CARA MAIN', font: 'bold 30px system-ui, sans-serif', color: '#ffd166', gap: 44 },
     { text: 'WASD / Panah — gerakkan pemain (lingkar kuning)', font: '16px system-ui, sans-serif', color: '#ffffff', gap: 28 },
     { text: 'Spasi / klik kiri — umpan ke rekan searah hadap', font: '16px system-ui, sans-serif', color: '#ffffff', gap: 28 },
-    { text: 'Enter / J / klik kanan — tembak ke gawang lawan', font: '16px system-ui, sans-serif', color: '#ffffff', gap: 28 },
+    { text: 'Enter / J / klik kanan — tahan untuk charge, lepas untuk tembak keras', font: '16px system-ui, sans-serif', color: '#ffffff', gap: 28 },
     { text: 'Shift — sprint (pakai stamina)      X — tackle', font: '16px system-ui, sans-serif', color: '#ffffff', gap: 28 },
     { text: 'Q — ganti pemain      P — jeda      M — suara', font: '16px system-ui, sans-serif', color: '#ffffff', gap: 28 },
     { text: 'Adu penalti: ← / → pilih arah, Enter / klik untuk menembak', font: '16px system-ui, sans-serif', color: '#ffe9a8', gap: 28 },
@@ -454,5 +509,5 @@ export function drawBottomHint(ctx) {
   ctx.textBaseline = 'middle';
   ctx.font = '12px system-ui, sans-serif';
   ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-  ctx.fillText('WASD gerak  ·  Spasi umpan  ·  Enter tembak  ·  Shift sprint  ·  X tackle  ·  Q ganti pemain  ·  P jeda  ·  H bantuan', CANVAS_W / 2, CANVAS_H - 11);
+  ctx.fillText('WASD gerak  ·  Spasi umpan  ·  Tahan Enter charge  ·  Shift sprint  ·  X tackle  ·  Q ganti pemain  ·  P jeda  ·  H bantuan', CANVAS_W / 2, CANVAS_H - 11);
 }

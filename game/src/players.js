@@ -161,8 +161,10 @@ export function updateAiPlayer(player, teammates, opponents, ball, dt, time, dif
     }, { player: null, d: Infinity });
     if (distToGoal < shotDist && nearestOpponent.d > 46) {
       player.aiWantsShot = true;
-    } else if (nearestOpponent.d < 30 && time - (player.lastPassAt || -99) > 1.2) {
-      player.aiWantsPass = true;
+    } else if (nearestOpponent.d < 42 && time - (player.lastPassAt || -99) > 1.2) {
+      // Pressured: slip a through ball to a runner in space if one is open.
+      // game.js falls back to a normal pass when the lane is covered.
+      player.aiWantsThroughPass = true;
       player.lastPassAt = time;
     } else {
       moveToward(player, goalX, PITCH_CY + Math.sin(time * 0.7 + player.id) * 60, dt, WALK_SPEED * 0.92 * speedFactor);

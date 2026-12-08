@@ -6,10 +6,13 @@ import {
   PITCH, PITCH_CX, PITCH_CY, HALF_SECONDS, GOAL_CELEBRATION_SECONDS,
   COUNTDOWN_SECONDS, HOME, AWAY, DIFFICULTY, DEFAULT_DIFFICULTY,
   SETPIECE_AIM_SPEED, SETPIECE_AI_DELAY,
+  CHARGE_MAX_SECONDS, CHARGE_MIN_POWER,
+  GOAL_CAM_ZOOM, GOAL_CAM_HOLD_SECONDS, GOAL_SLOWMO,
+  CANVAS_W, CANVAS_H,
   mulberry32, clamp, distance, angleTo, formatClock,
 } from './config.js';
 import { createTeam, resetPositions, formationSpot, nearestOutfieldPlayer, updateControlledPlayer, updateAiPlayer, tryTackle, separatePlayers } from './players.js';
-import { createBall, giveBall, passBall, shootBall, updateBall, deliverSetPiece } from './ball.js';
+import { createBall, giveBall, passBall, passOptions, passThroughBall, shootBall, updateBall, deliverSetPiece } from './ball.js';
 import { drawBackdrop, drawPitch } from './pitch.js';
 import { createCommentary, say, latestLine } from './commentary.js';
 import { beginShootout, updateShootout, drawShootout } from './shootout.js';
@@ -17,6 +20,7 @@ import {
   drawScoreboard, drawPlayer, drawBall, drawConfetti, drawGoalBanner,
   drawMenu, drawCountdown, drawHalfTime, drawFullTime, drawPaused,
   drawHelpOverlay, drawBottomHint, drawCommentaryTicker, drawSetpiece,
+  drawChargeRing, drawPassLanes,
 } from './render.js';
 
 const CONFETTI_COLORS = ['#ffd166', '#ff7a1a', '#0e9aa8', '#ffffff', '#e07a5f'];
@@ -57,6 +61,11 @@ export function createMatch(sound) {
     setpiece: null,
     menuPrevLeft: false,
     menuPrevRight: false,
+    // Charged shot in progress: hold the shoot key to fill the ring.
+    charging: false,
+    charge: 0,
+    // Goal-cam: the goal mouth the camera zooms into on a goal.
+    goalFocus: null,
   };
 }
 
@@ -126,10 +135,16 @@ function onGoal(match, side) {
   }
   match.goalScorer = scoringTeam;
   match.goalBanner = scoringTeam.name + ' mencetak gol!  ' + match.homeGoals + ' - ' + match.awayGoals;
+  // Goal-cam: the camera zooms into the goal that was just scored. The
+  // focus sits a step infield of the mouth, so the frame stays mostly
+  // pitch instead of empty sunset beyond the goal line.
+  match.goalFocus = { x: side === 'home' ? PITCH.x + PITCH.w - 120 : PITCH.x + 120, y: PITCH_CY };
   match.state = 'goal';
   match.stateTimer = 0;
   match.excitement = 1;
   match.shotInFlight = false;
+  match.charging = false;
+  match.charge = 0;
   spawnConfetti(match, 1000 + match.homeGoals * 7 + match.awayGoals * 13);
   match.sound.playCheer();
   match.sound.playWhistle(1);
@@ -293,13 +308,15 @@ export function updateMatch(match, input, dt) {
     match.showHelp = !match.showHelp;
   }
 
-  // Confetti always falls, even while the match waits.
+  // Confetti always falls, even while the match waits. During a goal the
+  // celebration plays in slow motion, so the eruption reads on screen.
+  const confettiDt = match.state === 'goal' ? dt * GOAL_SLOWMO : dt;
   for (const p of match.confetti) {
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-    p.vy += 260 * dt;
-    p.rotation += p.spin * dt;
-    p.life -= dt;
+    p.x += p.vx * confettiDt;
+    p.y += p.vy * confettiDt;
+    p.vy += 260 * confettiDt;
+    p.rotation += p.spin * confettiDt;
+    p.life -= confettiDt;
   }
   match.confetti = match.confetti.filter((p) => p.life > 0 && p.y < 640);
   if (match.state !== 'goal') match.excitement = Math.max(0, match.excitement - dt * 0.4);
@@ -377,6 +394,32 @@ export function updateMatch(match, input, dt) {
       // Human actions with the ball.
       const controlled = match.controlled;
       if (controlled) {
+        // Charged shot: holding the shoot key fills the ring around the
+        // striker; releasing strikes. A quick tap still shoots, at the
+        // floor power, so the old one-touch shot still works.
+        if (actions.shoot && match.ball.owner === controlled && !match.charging) {
+          match.charging = true;
+          match.charge = 0;
+        }
+        if (match.charging) {
+          if (match.ball.owner !== controlled) {
+            match.charging = false; // the ball was taken: the charge dies
+            match.charge = 0;
+          } else if (actions.shootReleased) {
+            const power = CHARGE_MIN_POWER + (1 - CHARGE_MIN_POWER) * match.charge;
+            shootBall(match.ball, controlled, power);
+            match.stats.homeShots += 1;
+            match.shotInFlight = true;
+            match.sound.playKick(1);
+            match.charging = false;
+            match.charge = 0;
+            if (power > 0.85) {
+              say(match.commentary, formatClock(match.clock), 'Tembakan keras! Bola melesat ke gawang!');
+            }
+          } else if (actions.shootHeld) {
+            match.charge = Math.min(1, match.charge + dt / CHARGE_MAX_SECONDS);
+          }
+        }
         if (actions.pass && match.ball.owner === controlled) {
           const receiver = passBall(match.ball, controlled, match.homePlayers);
           if (receiver) {
@@ -386,18 +429,15 @@ export function updateMatch(match, input, dt) {
             match.stats.playerPasses[controlled.id] = (match.stats.playerPasses[controlled.id] || 0) + 1;
             switchControl(match, receiver);
           }
-        }
-        if (actions.shoot && match.ball.owner === controlled) {
-          const power = clamp(1 - Math.abs(controlled.y - PITCH_CY) / 400, 0.35, 1);
-          shootBall(match.ball, controlled, power);
-          match.stats.homeShots += 1;
-          match.shotInFlight = true;
-          match.sound.playKick(1);
+          match.charging = false;
+          match.charge = 0;
         }
         if (actions.tackle) {
           if (tryTackle(controlled, match.ball)) {
             say(match.commentary, formatClock(match.clock), 'Tackle keras merebut bola!');
           }
+          match.charging = false;
+          match.charge = 0;
         }
       }
 
@@ -405,8 +445,16 @@ export function updateMatch(match, input, dt) {
       const diff = DIFFICULTY[match.difficulty];
       for (const p of match.homePlayers) {
         p.tackleCooldown = Math.max(0, p.tackleCooldown - dt);
-        if (p === match.controlled) updateControlledPlayer(p, input, dt);
-        else updateAiPlayer(p, match.homePlayers, match.awayPlayers, match.ball, dt, match.time, diff);
+        if (p === match.controlled) {
+          // A charging striker plants his feet to strike — the ring fills
+          // while he stands, so the charge is a visible risk.
+          if (match.charging) {
+            p.vx = 0;
+            p.vy = 0;
+          } else {
+            updateControlledPlayer(p, input, dt);
+          }
+        } else updateAiPlayer(p, match.homePlayers, match.awayPlayers, match.ball, dt, match.time, diff);
         if (p.aiWantsShot && match.ball.owner === p) {
           shootBall(match.ball, p, 0.8);
           match.stats.homeShots += 1;
@@ -418,6 +466,15 @@ export function updateMatch(match, input, dt) {
           const receiver = passBall(match.ball, p, match.homePlayers);
           if (receiver) match.stats.playerPasses[p.id] = (match.stats.playerPasses[p.id] || 0) + 1;
           p.aiWantsPass = false;
+        }
+        if (p.aiWantsThroughPass && match.ball.owner === p) {
+          const receiver = passThroughBall(match.ball, p, match.homePlayers, match.awayPlayers)
+            || passBall(match.ball, p, match.homePlayers);
+          if (receiver) {
+            match.stats.playerPasses[p.id] = (match.stats.playerPasses[p.id] || 0) + 1;
+            say(match.commentary, formatClock(match.clock), 'Umpan terobosan ke ruang kosong!');
+          }
+          p.aiWantsThroughPass = false;
         }
       }
       for (const p of match.awayPlayers) {
@@ -434,6 +491,12 @@ export function updateMatch(match, input, dt) {
           const receiver = passBall(match.ball, p, match.awayPlayers);
           if (receiver) match.stats.playerPasses[p.id] = (match.stats.playerPasses[p.id] || 0) + 1;
           p.aiWantsPass = false;
+        }
+        if (p.aiWantsThroughPass && match.ball.owner === p) {
+          const receiver = passThroughBall(match.ball, p, match.awayPlayers, match.homePlayers)
+            || passBall(match.ball, p, match.awayPlayers);
+          if (receiver) match.stats.playerPasses[p.id] = (match.stats.playerPasses[p.id] || 0) + 1;
+          p.aiWantsThroughPass = false;
         }
         // Away players tackle the carrier when close.
         if (match.ball.owner && match.ball.owner.team === HOME) {
@@ -545,9 +608,19 @@ export function updateMatch(match, input, dt) {
   }
 }
 
+// Goal-cam: how far the camera is zoomed into the scored goal right now.
+// Full zoom through the hold, then it eases back for the rest of the party.
+// Exported for the logic checks.
+export function goalCamZoom(match) {
+  if (match.state !== 'goal' || !match.goalFocus) return 1;
+  const t = match.stateTimer;
+  if (t < GOAL_CAM_HOLD_SECONDS) return GOAL_CAM_ZOOM;
+  const remaining = GOAL_CELEBRATION_SECONDS - GOAL_CAM_HOLD_SECONDS;
+  return 1 + (GOAL_CAM_ZOOM - 1) * Math.max(0, 1 - (t - GOAL_CAM_HOLD_SECONDS) / remaining);
+}
+
 export function renderMatch(ctx, match) {
   drawBackdrop(ctx, match.time);
-  drawPitch(ctx, match.time, match.excitement);
   const scoreboardMatch = {
     homeGoals: match.homeGoals,
     awayGoals: match.awayGoals,
@@ -556,9 +629,24 @@ export function renderMatch(ctx, match) {
     controlledStamina: match.controlled ? match.controlled.stamina : 100,
     muted: match.muted,
   };
-  drawScoreboard(ctx, scoreboardMatch);
+
+  // The pitch layer zooms into the scored goal during a goal celebration;
+  // the scoreboard and banners stay put on top of it.
+  const zoom = goalCamZoom(match);
+  const focus = match.goalFocus || { x: CANVAS_W / 2, y: CANVAS_H / 2 };
+  ctx.save();
+  if (zoom !== 1) {
+    ctx.translate(CANVAS_W / 2, CANVAS_H / 2);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-focus.x, -focus.y);
+  }
+  drawPitch(ctx, match.time, match.excitement);
 
   if (match.state !== 'menu') {
+    // Pass lanes live on the grass, under the players.
+    if (match.state === 'play' && match.ball.owner === match.controlled && match.controlled) {
+      drawPassLanes(ctx, match.ball, match.controlled, match.homePlayers, match.awayPlayers);
+    }
     if (match.state === 'shootout' && match.shootout) {
       // The shootout shows only the kicker, the keeper and the ball.
       drawPlayer(ctx, match.shootout.kicker, match.time);
@@ -569,12 +657,19 @@ export function renderMatch(ctx, match) {
     }
     drawBall(ctx, match.ball);
     drawConfetti(ctx, match.confetti);
+    // The charge ring wraps the striker, on top of everything on the pitch.
+    if (match.state === 'play' && match.charging && match.controlled) {
+      drawChargeRing(ctx, match.controlled, match.charge, match.time);
+    }
   } else {
     // The menu shows both teams lined up behind the title overlay.
     for (const p of match.homePlayers) drawPlayer(ctx, p, match.time);
     for (const p of match.awayPlayers) drawPlayer(ctx, p, match.time);
     drawBall(ctx, match.ball);
   }
+  ctx.restore();
+
+  drawScoreboard(ctx, scoreboardMatch);
 
   if (match.state === 'menu') drawMenu(ctx, match.time, match.difficulty);
   else if (match.state === 'countdown') drawCountdown(ctx, Math.max(1, match.countdown));
@@ -609,32 +704,30 @@ export function applyShotPreset(match, shot, seed) {
     match.awayGoals = 0;
     match.half = 1;
     match.clock = 34;
-    // A pass travelling across midfield, receiver highlighted.
-    const passer = match.homePlayers[3];
-    const receiver = match.homePlayers[4];
-    passer.x = PITCH_CX - 120;
-    passer.y = PITCH_CY + 40;
-    receiver.x = PITCH_CX + 150;
-    receiver.y = PITCH_CY - 90;
-    receiver.passTarget = true;
-    match.passReceiver = receiver;
-    match.ball.owner = null;
-    match.ball.x = PITCH_CX - 40;
-    match.ball.y = PITCH_CY - 10;
-    match.ball.vx = 420;
-    match.ball.vy = -120;
-    match.ball.z = 0.2;
-    match.ball.trail = [];
-    for (let i = 0; i < 8; i++) {
-      match.ball.trail.push({ x: match.ball.x - i * 14, y: match.ball.y + i * 4, z: 0.1 });
-    }
-    match.controlled = passer;
-    passer.controlled = true;
+    // The carrier holds the ball at midfield: two pass lanes open ahead,
+    // the forward making a through-ball run into space.
+    const carrier = match.homePlayers[3];
+    const runner = match.homePlayers[4];
+    const winger = match.homePlayers[2];
+    carrier.x = PITCH_CX - 110;
+    carrier.y = PITCH_CY + 30;
+    carrier.facing = 0;
+    runner.x = PITCH_CX + 170;
+    runner.y = PITCH_CY - 80;
+    runner.passTarget = true;
+    // The winger drops behind the carrier, so the forward is the
+    // through-ball runner and the lanes read as winger + forward.
+    winger.x = PITCH_CX - 160;
+    winger.y = PITCH_CY + 120;
+    match.passReceiver = runner;
+    giveBall(match.ball, carrier);
+    match.controlled = carrier;
+    carrier.controlled = true;
     // Opponents pressing, keeper set.
-    match.awayPlayers[3].x = PITCH_CX + 60;
-    match.awayPlayers[3].y = PITCH_CY + 60;
-    match.awayPlayers[4].x = PITCH_CX + 220;
-    match.awayPlayers[4].y = PITCH_CY - 40;
+    match.awayPlayers[3].x = PITCH_CX - 40;
+    match.awayPlayers[3].y = PITCH_CY + 90;
+    match.awayPlayers[4].x = PITCH_CX + 260;
+    match.awayPlayers[4].y = PITCH_CY + 10;
     say(match.commentary, '0:34', 'Umpan terobosan menembus pertahanan Pelabuhan!');
     void random;
     return;
@@ -646,6 +739,9 @@ export function applyShotPreset(match, shot, seed) {
     match.half = 2;
     match.clock = 21;
     match.goalBanner = 'Senja FC mencetak gol!  2 - 1';
+    match.goalScorer = HOME;
+    // Goal-cam: the shot is staged mid-zoom on the goal that was scored.
+    match.goalFocus = { x: PITCH.x + PITCH.w - 120, y: PITCH_CY };
     match.excitement = 1;
     match.ball.x = PITCH.x + PITCH.w - 8;
     match.ball.y = PITCH_CY + 10;

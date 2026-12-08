@@ -9,14 +9,14 @@ A complete 5-a-side soccer game that plays offline in a desktop browser.
 played as the sun sets over the harbour — cranes on the skyline, a crowd in
 the stands, and a ball that rises when you strike it well.
 
-Two 60-second halves. Pass, press, sprint on stamina, shoot, tackle, and
-watch the crowd erupt in a wave when the ball crosses the line. The ball
-no longer bounces off the lines: it goes out for a throw-in, a corner or a
-goal kick, and you aim the restart yourself. Pick your level on the menu —
-PEMULA, PRO or LEGENDA — and the away side plays to match. The match can
-end: full-time brings a winner banner, match stats and a Man of the Match —
-and when the derby finishes level, it is decided from the penalty spot: a
-five-round shootout, then sudden death.
+Two 60-second halves. Pass, press, sprint on stamina, charge your shot,
+thread a through ball, and watch the goal-cam zoom in when the ball
+crosses the line. The ball no longer bounces off the lines: it goes out
+for a throw-in, a corner or a goal kick, and you aim the restart yourself.
+Pick your level on the menu — PEMULA, PRO or LEGENDA — and the away side
+plays to match. The match can end: full-time brings a winner banner, match
+stats and a Man of the Match — and when the derby finishes level, it is
+decided from the penalty spot: a five-round shootout, then sudden death.
 
 ## How to run
 
@@ -33,7 +33,8 @@ and open `game/index.html`. No network requests, no build step.
 | --- | --- |
 | WASD / arrow keys | Move the highlighted player |
 | Space / left click | Pass to a teammate in your facing direction |
-| Enter / J / right click | Shoot at the opponent's goal |
+| Enter / J / right click (hold) | Charge the shot — the ring fills, release to strike hard |
+| Enter / J / right click (tap) | Shoot at the opponent's goal |
 | Shift | Sprint (drains the stamina bar) |
 | X | Tackle the ball carrier |
 | Q | Switch to another player |
@@ -49,8 +50,17 @@ and open `game/index.html`. No network requests, no build step.
 
 - **Passing with intent:** a pass travels to the teammate best placed in the
   direction you face, and the receiver is highlighted until it arrives.
-- **Shooting with lift:** shots rise off the grass and dip; goalkeepers dive
-  at shots on target and can parry them.
+  Dashed lanes show your two best passing options while you hold the ball,
+  and a brighter lane with an arrowhead marks a through ball — a runner
+  free in space ahead. Pressed AI carriers slip through balls to runners
+  instead of dribbling into a tackle.
+- **Shooting with lift:** hold the shoot key and a ring fills around the
+  striker — release for a rising power shot, with a "MAX" flare at full
+  charge. A quick tap still shoots, so the one-touch finish still works.
+  Goalkeepers dive at shots on target and can parry them.
+- **Goal-cam:** when the ball crosses the line, the camera zooms into the
+  goal and the celebration plays in slow motion — confetti drifts, the
+  crowd wave sweeps the stands, and the GOOOL! banner lands on top.
 - **Stamina:** sprinting drains the bar, standing off refills it — shape the
   move instead of chasing the ball.
 - **AI on both sides:** teammates make support runs, opponents press the

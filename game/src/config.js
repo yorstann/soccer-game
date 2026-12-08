@@ -79,6 +79,18 @@ export const DEFAULT_DIFFICULTY = 1;
 export const SETPIECE_AIM_SPEED = 2.6;
 export const SETPIECE_AI_DELAY = 1.0;
 
+// Charged shots: hold the shoot key to fill the ring (this many seconds to
+// full), release to strike. A quick tap still shoots, at the floor power.
+export const CHARGE_MAX_SECONDS = 0.7;
+export const CHARGE_MIN_POWER = 0.55;
+
+// Goal-cam: on a goal the camera zooms into the goal that was scored and
+// the celebration plays in slow motion. The zoom holds this long, then eases
+// back for the rest of the celebration.
+export const GOAL_CAM_ZOOM = 1.35;
+export const GOAL_CAM_HOLD_SECONDS = 1.6;
+export const GOAL_SLOWMO = 0.45;
+
 // A seeded random generator so screenshot presets are reproducible.
 export function mulberry32(seed) {
   let a = seed >>> 0;
