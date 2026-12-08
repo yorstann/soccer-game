@@ -7,7 +7,7 @@ import {
   COUNTDOWN_SECONDS, HOME, AWAY, DIFFICULTY, DEFAULT_DIFFICULTY,
   SETPIECE_AIM_SPEED, SETPIECE_AI_DELAY,
   CHARGE_MAX_SECONDS, CHARGE_MIN_POWER,
-  GOAL_CAM_ZOOM, GOAL_CAM_HOLD_SECONDS, GOAL_SLOWMO,
+  GOAL_CAM_ZOOM, GOAL_CAM_HOLD_SECONDS, GOAL_SLOWMO, GOAL_DEPTH,
   CANVAS_W, CANVAS_H,
   mulberry32, clamp, distance, angleTo, formatClock,
 } from './config.js';
@@ -619,6 +619,31 @@ export function goalCamZoom(match) {
   return 1 + (GOAL_CAM_ZOOM - 1) * Math.max(0, 1 - (t - GOAL_CAM_HOLD_SECONDS) / remaining);
 }
 
+// Goal-cam framing: the zoomed viewport must never show bare backdrop.
+// The camera window is clamped inside the framing bounds — the pitch plus
+// the goal nets on each end (the nets are drawn furniture, part of the
+// goal the camera is showing) — so the frame stays full of grass, with
+// the scored goal at the edge of the frame instead of floating in sky.
+// v4's unclamped focus put the window up to 235px past the goal line,
+// leaving the right third of the frame as empty sunset gradient. At zoom 1
+// the window is wider than the bounds, so the focus simply centres.
+// Exported for the logic checks.
+export function clampGoalCamFocus(focus, zoom) {
+  const viewW = CANVAS_W / zoom;
+  const viewH = CANVAS_H / zoom;
+  const minX = PITCH.x - GOAL_DEPTH;
+  const maxX = PITCH.x + PITCH.w + GOAL_DEPTH;
+  const minY = PITCH.y;
+  const maxY = PITCH.y + PITCH.h;
+  const cx = viewW >= maxX - minX
+    ? (minX + maxX) / 2
+    : clamp(focus.x, minX + viewW / 2, maxX - viewW / 2);
+  const cy = viewH >= maxY - minY
+    ? (minY + maxY) / 2
+    : clamp(focus.y, minY + viewH / 2, maxY - viewH / 2);
+  return { x: cx, y: cy };
+}
+
 export function renderMatch(ctx, match) {
   drawBackdrop(ctx, match.time);
   const scoreboardMatch = {
@@ -631,9 +656,14 @@ export function renderMatch(ctx, match) {
   };
 
   // The pitch layer zooms into the scored goal during a goal celebration;
-  // the scoreboard and banners stay put on top of it.
+  // the scoreboard and banners stay put on top of it. The focus is
+  // clamped so the zoomed window never leaves the pitch (see
+  // clampGoalCamFocus): an unclamped focus showed bare sunset gradient.
   const zoom = goalCamZoom(match);
-  const focus = match.goalFocus || { x: CANVAS_W / 2, y: CANVAS_H / 2 };
+  const focus = clampGoalCamFocus(
+    match.goalFocus || { x: CANVAS_W / 2, y: CANVAS_H / 2 },
+    zoom,
+  );
   ctx.save();
   if (zoom !== 1) {
     ctx.translate(CANVAS_W / 2, CANVAS_H / 2);
